@@ -1,6 +1,7 @@
 export * from './common.js';
 export * from './errors.js';
 export * from './tasks.js';
+export * from './api/account.js';
 export * from './api/app-config.js';
 export * from './api/automations.js';
 export * from './api/artifacts.js';

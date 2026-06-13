@@ -13,8 +13,9 @@ import {
   projectKindToTracking,
   fidelityToTracking,
 } from '@open-design/contracts/analytics';
-import type { AmrModelsResponse, ChatSessionMode } from '@open-design/contracts';
+import type { AmrModelsResponse, ChatSessionMode, AccountStatus, BrandConfig } from '@open-design/contracts';
 import { EntryView } from './components/EntryView';
+import { AccountLoginDialog, type AccountProviderApplied } from './components/AccountLoginDialog';
 import type { IntegrationTab } from './components/IntegrationsView';
 import { MarketplaceView } from './components/MarketplaceView';
 import { PluginDetailView } from './components/PluginDetailView';
@@ -354,6 +355,9 @@ function AppInner() {
   const latestPersistedConfigRef = useRef(config);
   latestPersistedConfigRef.current = config;
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [accountStatus, setAccountStatus] = useState<AccountStatus | null>(null);
+  const [accountBrand, setAccountBrand] = useState<BrandConfig | null>(null);
   // Surfaced when a Home-picked working dir could not be applied to a freshly
   // created project (expired/invalid desktop token, daemon rejection). Without
   // this the failure was swallowed and the user believed their folder was in
@@ -1210,6 +1214,51 @@ function AppInner() {
   const handleApiModelChange = useCallback(
     (model: string) => {
       const next = updateCurrentApiProtocolConfig(config, { model });
+      saveConfig(next);
+      void syncConfigToDaemon(next);
+      setConfig(next);
+    },
+    [config],
+  );
+
+  // Load account status + brand once on mount so the home topbar can show
+  // the right login affordance and the dialog can prefill the service URL.
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const [statusResp, brandResp] = await Promise.all([
+          fetch('/api/account/status', { cache: 'no-store' }),
+          fetch('/api/account/brand', { cache: 'no-store' }),
+        ]);
+        if (!cancelled && statusResp.ok) {
+          setAccountStatus((await statusResp.json()) as AccountStatus);
+        }
+        if (!cancelled && brandResp.ok) {
+          const data = (await brandResp.json()) as { brand: BrandConfig };
+          setAccountBrand(data.brand);
+        }
+      } catch {
+        // Account routes are best-effort; the topbar falls back to "Sign in".
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Apply the account's saved provider (base URL + sk- key + active model) to
+  // the web BYOK config so in-app chat uses the account relay immediately.
+  // Reuses the same protocol-switch + model-patch helpers as the inline BYOK
+  // switcher so per-protocol shadow fields stay consistent.
+  const handleApplyAccountProvider = useCallback(
+    (provider: AccountProviderApplied) => {
+      const switched = switchApiProtocolConfig(config, provider.apiProtocol);
+      const next = updateCurrentApiProtocolConfig(switched, {
+        apiKey: provider.apiKey,
+        baseUrl: provider.baseUrl,
+        model: provider.activeModel,
+      });
       saveConfig(next);
       void syncConfigToDaemon(next);
       setConfig(next);
@@ -2134,6 +2183,8 @@ function AppInner() {
         onPersistComposioKey={handleConfigPersistComposioKey}
         onOpenSettings={openSettings}
         onCompleteOnboarding={handleCompleteOnboarding}
+        accountStatus={accountStatus}
+        onOpenAccount={() => setAccountOpen(true)}
       />
     );
   }
@@ -2206,6 +2257,14 @@ function AppInner() {
         />
       ) : null}
       </AnimatePresence>
+      <AccountLoginDialog
+        open={accountOpen}
+        brand={accountBrand}
+        status={accountStatus}
+        onClose={() => setAccountOpen(false)}
+        onStatusChange={setAccountStatus}
+        onApplyProvider={handleApplyAccountProvider}
+      />
       <MemoryToast onOpenMemory={() => openSettings('memory')} />
       {workingDirError ? (
         <Toast

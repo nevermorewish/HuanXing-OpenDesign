@@ -25,6 +25,7 @@ import {
   type ChatSessionMode,
   type ConnectorDetail,
   type InstalledPluginRecord,
+  type AccountStatus,
 } from '@open-design/contracts';
 import type { OpenDesignHostProjectImportSuccess } from '@open-design/host';
 import type { DesignSystemGenerateSnapshot } from './DesignSystemFlow';
@@ -96,6 +97,7 @@ import {
 } from './home-hero/plugin-authoring';
 import type { PluginUseAction } from './plugins-home/useActions';
 import { Icon } from './Icon';
+import { AccountLoginButton } from './AccountLoginButton';
 import { AgentIcon } from './AgentIcon';
 import { IntegrationsView, type IntegrationTab } from './IntegrationsView';
 import { InlineModelSwitcher } from './InlineModelSwitcher';
@@ -354,6 +356,8 @@ interface Props {
   onPersistComposioKey: (composio: AppConfig['composio']) => Promise<void> | void;
   onOpenSettings: (section?: EntrySettingsSection) => void;
   onCompleteOnboarding: () => void;
+  accountStatus?: AccountStatus | null;
+  onOpenAccount?: () => void;
 }
 
 // Map an EntryNavRail view id to the analytics `element` enum on
@@ -446,6 +450,8 @@ export function EntryShell({
   onPersistComposioKey,
   onOpenSettings,
   onCompleteOnboarding,
+  accountStatus,
+  onOpenAccount,
 }: Props) {
   const t = useT();
   const discordPresence = useDiscordPresence();
@@ -772,6 +778,9 @@ export function EntryShell({
               </button>
             </div>
             <UpdaterPopup />
+            {onOpenAccount ? (
+              <AccountLoginButton status={accountStatus ?? null} onOpen={onOpenAccount} />
+            ) : null}
             {avatarMenu}
           </div>
           <div

@@ -254,6 +254,7 @@ const PLUGIN_LIST_BOOLEAN_FLAGS = new Set([
 const SUBCOMMAND_MAP = {
   artifacts: runArtifacts,
   media: runMedia,
+  account: runAccount,
   mcp: runMcp,
   research: runResearch,
   plugin: runPlugin,
@@ -7953,6 +7954,198 @@ async function runAutomation(args) {
     default:
       console.error(`unknown subcommand: od automation ${sub}`);
       printAutomationHelp();
+      process.exit(2);
+  }
+}
+
+const ACCOUNT_STRING_FLAGS = new Set([
+  'base-url',
+  'username',
+  'password',
+  'prompt-file',
+  'models',
+  'protocol',
+  'daemon-url',
+]);
+const ACCOUNT_BOOLEAN_FLAGS = new Set(['json', 'help', 'h']);
+
+function printAccountHelp() {
+  console.log(`Usage: od account <command> [options]
+
+Commands:
+  login        Log in to a Huanxing-style account service and persist credentials
+  status       Show the current account login state
+  models       List the account's usable models (and the saved selection)
+  tokens       List the account's API tokens (keys masked)
+  balance      Show the account's quota / balance
+  save-models  Register chosen models as a BYOK provider
+  logout       Log out and delete stored credentials
+  brand        Show the active brand config (service / recharge URLs)
+
+Login options:
+  --base-url <url>      Account service base URL (defaults to the brand serviceUrl)
+  --username <name>
+  --password <secret>   Prefer --prompt-file - to pipe the password via stdin
+  --prompt-file <path|-> Read the password from a file or stdin
+
+save-models options:
+  --models a,b,c        Comma-separated model ids to register (required)
+  --protocol openai|anthropic   BYOK protocol to register under (default openai)
+
+Common:
+  --json                Machine-readable JSON output
+  --daemon-url <url>    Override the daemon URL`);
+}
+
+async function runAccount(args) {
+  if (args.length === 0 || args[0] === 'help' || args.includes('--help') || args.includes('-h')) {
+    printAccountHelp();
+    process.exit(args.length === 0 ? 2 : 0);
+  }
+  const sub = args[0];
+  const rest = args.slice(1);
+  const flags = parseFlags(rest, {
+    string: ACCOUNT_STRING_FLAGS,
+    boolean: ACCOUNT_BOOLEAN_FLAGS,
+  });
+  const base = await cliDaemonBaseUrl(flags);
+  const writeJson = (data) =>
+    process.stdout.write(JSON.stringify(data, null, 2) + '\n');
+
+  const getJson = async (path) => {
+    let resp;
+    try {
+      resp = await fetch(`${base}${path}`);
+    } catch (err) {
+      surfaceFetchError(err, base);
+      process.exit(3);
+    }
+    if (!resp.ok) return structuredHttpFailure(resp);
+    return resp.json();
+  };
+
+  const postJson = async (path, body) => {
+    let resp;
+    try {
+      resp = await fetch(`${base}${path}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    } catch (err) {
+      surfaceFetchError(err, base);
+      process.exit(3);
+    }
+    if (!resp.ok) return structuredHttpFailure(resp);
+    return resp.json();
+  };
+
+  switch (sub) {
+    case 'login': {
+      // Resolve the default base URL from the active brand when omitted.
+      let baseUrl = typeof flags['base-url'] === 'string' ? flags['base-url'].trim() : '';
+      if (!baseUrl) {
+        const brandResp = await getJson('/api/account/brand');
+        baseUrl = brandResp?.brand?.serviceUrl ?? '';
+      }
+      const username = typeof flags.username === 'string' ? flags.username.trim() : '';
+      const password =
+        typeof flags.password === 'string' && flags.password.length > 0
+          ? flags.password
+          : (await readPromptFromFlags({ 'prompt-file': flags['prompt-file'] }))?.trim() ?? '';
+      if (!baseUrl || !username || !password) {
+        console.error('login requires --base-url (or a brand serviceUrl), --username and --password');
+        process.exit(67);
+      }
+      const data = await postJson('/api/account/login', { baseUrl, username, password });
+      if (flags.json) return writeJson(data);
+      console.log(`[account] logged in as ${data.username} (${data.baseUrl})`);
+      return;
+    }
+    case 'status': {
+      const data = await getJson('/api/account/status');
+      if (flags.json) return writeJson(data);
+      if (!data.loggedIn) {
+        console.log('[account] not logged in');
+        process.exit(70);
+      }
+      console.log(`[account] ${data.username} @ ${data.baseUrl}`);
+      console.log(`  group: ${data.usableGroup ?? '(default)'}`);
+      console.log(`  key:   ${data.tokenConfigured ? `sk-…${data.apiKeyTail}` : '(none)'}`);
+      return;
+    }
+    case 'models': {
+      const data = await getJson('/api/account/models');
+      if (flags.json) return writeJson(data);
+      const models = data.models ?? [];
+      if (models.length === 0) {
+        console.log('No usable models.');
+        return;
+      }
+      const selected = new Set(data.selected ?? []);
+      for (const m of models) {
+        const mark = selected.has(m.modelName) ? '*' : ' ';
+        console.log(`${mark} ${m.modelName}`);
+      }
+      console.log(`\n(${models.length} models, group=${data.usableGroup}, * = saved)`);
+      return;
+    }
+    case 'tokens': {
+      const data = await getJson('/api/account/tokens');
+      if (flags.json) return writeJson(data);
+      const tokens = data.tokens ?? [];
+      if (tokens.length === 0) {
+        console.log('No API tokens.');
+        return;
+      }
+      for (const t of tokens) {
+        console.log(`${t.id}\t${t.name}\tsk-…${t.keyTail}\tstatus=${t.status}`);
+      }
+      return;
+    }
+    case 'balance': {
+      const data = await getJson('/api/account/balance');
+      if (flags.json) return writeJson(data);
+      console.log(`[account] quota=${data.quota} used=${data.usedQuota} group=${data.group ?? '(default)'}`);
+      return;
+    }
+    case 'save-models': {
+      const models = typeof flags.models === 'string'
+        ? flags.models.split(',').map((m) => m.trim()).filter(Boolean)
+        : [];
+      if (models.length === 0) {
+        console.error('save-models requires --models a,b,c');
+        process.exit(67);
+      }
+      const protocol = flags.protocol === 'anthropic' ? 'anthropic' : 'openai';
+      const data = await postJson('/api/account/save-models', { models, apiProtocol: protocol });
+      if (flags.json) return writeJson(data);
+      console.log(`[account] registered ${data.selected.length} models under ${data.provider.apiProtocol}`);
+      console.log(`  base:   ${data.provider.baseUrl}`);
+      console.log(`  active: ${data.provider.activeModel}`);
+      if (data.inAppOnly) {
+        console.log('  note:   only the in-app proxy was configured (the protocol maps to no allowlisted CLI agent)');
+      }
+      return;
+    }
+    case 'logout': {
+      const data = await postJson('/api/account/logout', {});
+      if (flags.json) return writeJson(data);
+      console.log('[account] logged out');
+      return;
+    }
+    case 'brand': {
+      const data = await getJson('/api/account/brand');
+      if (flags.json) return writeJson(data);
+      const b = data.brand ?? {};
+      console.log(`[brand] ${b.productName} (${b.id})`);
+      console.log(`  service:  ${b.serviceUrl || '(unset)'}`);
+      console.log(`  recharge: ${b.rechargeUrl || '(unset)'}`);
+      return;
+    }
+    default:
+      console.error(`unknown subcommand: od account ${sub}`);
+      printAccountHelp();
       process.exit(2);
   }
 }

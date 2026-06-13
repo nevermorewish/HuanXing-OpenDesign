@@ -474,6 +474,7 @@ import { registerActiveContextRoutes } from './routes/active-context.js';
 import { registerHostToolsRoutes } from './routes/host-tools.js';
 import { registerMcpRoutes } from './mcp-routes.js';
 import { registerXaiRoutes } from './routes/xai.js';
+import { registerAccountRoutes } from './account-routes.js';
 import { registerLiveArtifactRoutes } from './routes/live-artifact.js';
 import { registerDesignSystemToolRoutes } from './routes/design-system-tool.js';
 import { registerDeployRoutes, registerDeploymentCheckRoutes } from './routes/deploy.js';
@@ -6117,6 +6118,11 @@ export async function startServer({
   registerXaiRoutes(app, {
     http: httpDeps,
     paths: pathDeps,
+  });
+  registerAccountRoutes(app, {
+    http: httpDeps,
+    paths: pathDeps,
+    appConfig: appConfigDeps,
   });
   // Project workspace
   registerActiveContextRoutes(app, {

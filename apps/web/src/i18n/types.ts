@@ -3181,4 +3181,21 @@ export interface Dict {
   'diagnostics.exporting': string;
   'diagnostics.exportSuccess': string;
   'diagnostics.exportFailed': string;
+  // Account login
+  'account.title': string;
+  'account.signIn': string;
+  'account.baseUrl': string;
+  'account.username': string;
+  'account.password': string;
+  'account.loginCta': string;
+  'account.signingIn': string;
+  'account.loginFailed': string;
+  'account.selectModels': string;
+  'account.noModels': string;
+  'account.save': string;
+  'account.saving': string;
+  'account.back': string;
+  'account.close': string;
+  'account.recharge': string;
+  'account.official': string;
 }
